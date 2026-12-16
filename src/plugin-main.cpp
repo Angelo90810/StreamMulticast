@@ -51,7 +51,6 @@ static std::unique_ptr<smulti::HealthSampler>    g_health_sampler;
 static std::unique_ptr<smulti::EventLog>         g_event_log;
 static std::unique_ptr<QTimer>                    g_lifecycle_timer;
 static std::atomic<bool>                          g_exiting {false};
-static bool                                       g_loading_finished {false};
 static smulti::MultistreamDock *                 g_dock = nullptr; /* owned by Qt only if registration succeeded — see ensure_dock_created */
 
 /* Last runtime state per endpoint, used only to turn state transitions into
@@ -181,15 +180,16 @@ static void reconcile_output_lifecycle()
 	}
 }
 
-/* Create and register the dock widget on demand, after OBS has restored its
- * saved dock layout. Registering during obs_module_load() runs BEFORE
- * OBSBasic::OBSInit()'s restoreState(); a dock that is absent from the saved
- * QMainWindow state is hidden by restoreState, so existing profiles would
- * never show it. */
+/* Create and register the dock widget. Must run during obs_module_load(),
+ * BEFORE OBSBasic::OBSInit()'s restoreState(): OBS 33 persists plugin dock
+ * visibility/geometry in its saved QMainWindow state, and only a dock that
+ * already exists at restoreState() time is restored. OBS 33's
+ * obs_frontend_add_dock_by_id() creates the dock hidden/floating and adds a
+ * toggle in the Docks menu; on first install the user enables it once and
+ * OBS then remembers it across restarts. */
 static void ensure_dock_created()
 {
-	if (g_dock || !g_loading_finished || g_exiting.load() || !g_registry ||
-	    !g_health_sampler || !g_event_log)
+	if (g_dock || g_exiting.load() || !g_registry || !g_health_sampler || !g_event_log)
 		return;
 
 	g_dock = new smulti::MultistreamDock(
@@ -221,10 +221,7 @@ static void on_frontend_event(enum obs_frontend_event event, void * /*private_da
 	if (!g_registry)
 		return;
 
-	if (event == OBS_FRONTEND_EVENT_FINISHED_LOADING) {
-		g_loading_finished = true;
-		ensure_dock_created();
-	} else if (event == OBS_FRONTEND_EVENT_STREAMING_STARTED ||
+	if (event == OBS_FRONTEND_EVENT_STREAMING_STARTED ||
 	    event == OBS_FRONTEND_EVENT_STREAMING_STOPPED) {
 		/* Manual overrides apply only to the current OBS streaming cycle.
 		 * Starting or stopping the main stream restores the saved automatic
@@ -332,12 +329,9 @@ bool obs_module_load()
 	});
 	g_lifecycle_timer->start();
 
-	/* 6. Dock creation happens in on_frontend_event() on
-	 * OBS_FRONTEND_EVENT_FINISHED_LOADING. Registering during module load
-	 * runs BEFORE OBSBasic::OBSInit()'s restoreState(); a dock absent from
-	 * the saved QMainWindow state is hidden by restoreState, so existing
-	 * profiles would never show it. FINISHED_LOADING fires after the layout
-	 * is restored, so the dock is added visible. */
+	/* 6. Create and register the dock widget before OBS restores its saved
+	 * dock layout (see ensure_dock_created()). */
+	ensure_dock_created();
 
 	/* Catch up linked endpoints immediately, including plugin reload while
 	 * OBS is already live. The timer keeps this invariant true afterwards. */
