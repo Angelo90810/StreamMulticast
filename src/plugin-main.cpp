@@ -51,7 +51,8 @@ static std::unique_ptr<smulti::HealthSampler>    g_health_sampler;
 static std::unique_ptr<smulti::EventLog>         g_event_log;
 static std::unique_ptr<QTimer>                    g_lifecycle_timer;
 static std::atomic<bool>                          g_exiting {false};
-static smulti::MultistreamDock *                 g_dock = nullptr; /* owned by Qt only if registration succeeded — see obs_module_load */
+static bool                                       g_loading_finished {false};
+static smulti::MultistreamDock *                 g_dock = nullptr; /* owned by Qt only if registration succeeded — see ensure_dock_created */
 
 /* Last runtime state per endpoint, used only to turn state transitions into
  * human-readable Logs-tab entries without touching pipeline internals. */
@@ -180,6 +181,37 @@ static void reconcile_output_lifecycle()
 	}
 }
 
+/* Create and register the dock widget on demand, after OBS has restored its
+ * saved dock layout. Registering during obs_module_load() runs BEFORE
+ * OBSBasic::OBSInit()'s restoreState(); a dock that is absent from the saved
+ * QMainWindow state is hidden by restoreState, so existing profiles would
+ * never show it. */
+static void ensure_dock_created()
+{
+	if (g_dock || !g_loading_finished || g_exiting.load() || !g_registry ||
+	    !g_health_sampler || !g_event_log)
+		return;
+
+	g_dock = new smulti::MultistreamDock(
+		*g_registry, *g_health_sampler, *g_event_log,
+		g_config_store ? g_config_store->config_path() : std::string());
+
+	/* obs_frontend_add_dock_by_id() returns false BEFORE calling setWidget()
+	 * on a duplicate dock id, so on failure g_dock has NOT been parented
+	 * into any Qt object tree and we still own it exclusively: delete it,
+	 * or it leaks for the lifetime of the OBS process. */
+	const bool dock_ok = obs_frontend_add_dock_by_id(
+		"avanatro_streammulticast",
+		obs_module_text("MultistreamDockTitle"),
+		g_dock);
+	if (!dock_ok) {
+		obs_log(LOG_WARNING, "obs_frontend_add_dock_by_id returned false — "
+		                     "dock id already in use, deleting unregistered dock");
+		delete g_dock;
+		g_dock = nullptr;
+	}
+}
+
 /* -----------------------------------------------------------------------
  * OBS frontend-event handler
  * Reacts to main-stream start/stop to trigger "linked" endpoints.
@@ -189,7 +221,10 @@ static void on_frontend_event(enum obs_frontend_event event, void * /*private_da
 	if (!g_registry)
 		return;
 
-	if (event == OBS_FRONTEND_EVENT_STREAMING_STARTED ||
+	if (event == OBS_FRONTEND_EVENT_FINISHED_LOADING) {
+		g_loading_finished = true;
+		ensure_dock_created();
+	} else if (event == OBS_FRONTEND_EVENT_STREAMING_STARTED ||
 	    event == OBS_FRONTEND_EVENT_STREAMING_STOPPED) {
 		/* Manual overrides apply only to the current OBS streaming cycle.
 		 * Starting or stopping the main stream restores the saved automatic
@@ -297,29 +332,12 @@ bool obs_module_load()
 	});
 	g_lifecycle_timer->start();
 
-	/* 6. Create and register the dock widget.
-	 * obs_frontend_add_dock_by_id(const char *id, const char *title,
-	 * void *widget) — OBS 30.0+, unchanged through OBS 32/33. */
-	g_dock = new smulti::MultistreamDock(*g_registry, *g_health_sampler, *g_event_log,
-	                                     g_config_store->config_path());
-
-	/* obs_frontend_add_dock_by_id() returns false BEFORE calling setWidget()
-	 * on a duplicate dock id (see OBSStudioAPI.cpp: the id-collision check
-	 * returns early, well before the dock->setWidget(widget) call) — so on
-	 * failure g_dock has NOT been parented into any Qt object tree and we
-	 * still own it exclusively.  It must be deleted here, or it leaks for
-	 * the lifetime of the OBS process. */
-	bool dock_ok = obs_frontend_add_dock_by_id(
-		"avanatro_streammulticast",
-		obs_module_text("MultistreamDockTitle"),
-		g_dock
-	);
-	if (!dock_ok) {
-		obs_log(LOG_WARNING, "obs_frontend_add_dock_by_id returned false — "
-		                      "dock id already in use, deleting unregistered dock");
-		delete g_dock;
-		g_dock = nullptr;
-	}
+	/* 6. Dock creation happens in on_frontend_event() on
+	 * OBS_FRONTEND_EVENT_FINISHED_LOADING. Registering during module load
+	 * runs BEFORE OBSBasic::OBSInit()'s restoreState(); a dock absent from
+	 * the saved QMainWindow state is hidden by restoreState, so existing
+	 * profiles would never show it. FINISHED_LOADING fires after the layout
+	 * is restored, so the dock is added visible. */
 
 	/* Catch up linked endpoints immediately, including plugin reload while
 	 * OBS is already live. The timer keeps this invariant true afterwards. */
