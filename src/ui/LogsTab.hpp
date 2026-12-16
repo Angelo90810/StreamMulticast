@@ -15,6 +15,8 @@ GPLv2 — see LICENSE for full text.
 #include <QtCore/QTimer>
 #include <cstdint>
 
+class QVBoxLayout;
+
 namespace smulti {
 
 class LogsTab : public QWidget {
@@ -22,6 +24,9 @@ class LogsTab : public QWidget {
 
 public:
 	explicit LogsTab(EventLog &log, QWidget *parent = nullptr);
+
+	/** Scale margins/spacings to match the dock width (fonts are QSS-scaled). */
+	void set_ui_scale(double scale);
 
 private slots:
 	void on_refresh_timer();
@@ -32,6 +37,7 @@ private:
 	void append_entry(const LogEntry &entry);
 
 	EventLog &m_log;
+	QVBoxLayout *m_root_layout {nullptr};
 	QPlainTextEdit *m_view {nullptr};
 	QPushButton *m_clear_btn {nullptr};
 	QTimer *m_timer {nullptr};

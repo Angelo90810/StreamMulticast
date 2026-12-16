@@ -11,6 +11,8 @@ GPLv2 — see LICENSE for full text.
 #include <QtWidgets/QTabWidget>
 #include <string>
 
+class QResizeEvent;
+
 namespace smulti {
 
 class EndpointRegistry;
@@ -48,12 +50,17 @@ public:
 	QSize minimumSizeHint() const override { return QSize(0, 0); }
 	QSize sizeHint() const override { return QSize(420, 340); }
 
+protected:
+	void resizeEvent(QResizeEvent *event) override;
+
 private:
 	void setup_ui(const std::string &config_path);
+	void apply_scale(double scale);
 
 	EndpointRegistry &m_registry;
 	HealthSampler    &m_sampler;
 	EventLog         &m_log;
+	double            m_scale {0.0};
 
 	QTabWidget  *m_tabs         {nullptr};
 	OutputsTab  *m_outputs_tab  {nullptr};

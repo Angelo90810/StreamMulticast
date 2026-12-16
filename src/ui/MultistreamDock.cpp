@@ -16,6 +16,10 @@ GPLv2 — see LICENSE for full text.
 #include <QtWidgets/QSizePolicy>
 #include <QtCore/QUrl>
 #include <QtGui/QDesktopServices>
+#include <QtGui/QResizeEvent>
+
+#include <algorithm>
+#include <cmath>
 
 namespace smulti {
 
@@ -32,11 +36,44 @@ MultistreamDock::MultistreamDock(EndpointRegistry &registry,
 	setup_ui(config_path);
 }
 
+void MultistreamDock::resizeEvent(QResizeEvent *event)
+{
+	QWidget::resizeEvent(event);
+
+	/* Fluid web-like scale: 0.60 at a ~200px dock, 1.0 at 760px, slightly
+	 * larger on very wide layouts. Everything (QSS px metrics, margins,
+	 * card icons/buttons) follows this factor. */
+	const int w = event->size().width();
+	double scale;
+	if (w <= 760) {
+		const int clamped = std::max(200, std::min(w, 760));
+		scale = 0.60 + (clamped - 200) * (0.40 / 560.0);
+	} else {
+		scale = 1.0 + std::min(0.15, (w - 760) / 1600.0);
+	}
+	apply_scale(scale);
+}
+
+void MultistreamDock::apply_scale(double scale)
+{
+	if (std::abs(scale - m_scale) < 0.02)
+		return;
+	m_scale = scale;
+
+	setStyleSheet(Theme::dock_stylesheet(scale));
+	if (m_outputs_tab)
+		m_outputs_tab->set_ui_scale(scale);
+	if (m_logs_tab)
+		m_logs_tab->set_ui_scale(scale);
+	if (m_settings_tab)
+		m_settings_tab->set_ui_scale(scale);
+}
+
 void MultistreamDock::setup_ui(const std::string &config_path)
 {
 	setObjectName(QStringLiteral("StreamMulticastDock"));
 	setAttribute(Qt::WA_StyledBackground, true);
-	setStyleSheet(Theme::dock_stylesheet());
+	setStyleSheet(Theme::dock_stylesheet(1.0));
 	setMinimumSize(0, 0);
 	setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
 

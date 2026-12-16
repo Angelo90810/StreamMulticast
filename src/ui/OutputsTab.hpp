@@ -23,6 +23,7 @@ GPLv2 — see LICENSE for full text.
 
 class QGridLayout;
 class QResizeEvent;
+class QVBoxLayout;
 
 namespace smulti {
 
@@ -46,6 +47,7 @@ public:
 	void update_health(const HealthSnapshot &health);
 	void set_move_enabled(bool can_move_up, bool can_move_down);
 	void apply_responsive(int width);
+	void set_ui_scale(double scale);
 	const std::string &endpoint_id() const { return m_id; }
 
 signals:
@@ -69,6 +71,8 @@ private:
 	Endpoint m_ep;
 	bool m_wide {true};
 	bool m_stop_mode {false};
+	double m_scale {1.0};
+	int m_icon_px {46};
 	OutputState m_state {OutputState::Idle};
 	ManualOverride m_manual_override {ManualOverride::Automatic};
 	std::string m_last_error;
@@ -103,6 +107,9 @@ public:
 	           QWidget *parent = nullptr);
 	~OutputsTab() override;
 
+	/** Scale margins/spacings and card internals to match the dock width. */
+	void set_ui_scale(double scale);
+
 protected:
 	void resizeEvent(QResizeEvent *event) override;
 
@@ -129,6 +136,7 @@ private:
 	HealthSampler    &m_sampler;
 	EventLog         &m_log;
 
+	QVBoxLayout *m_root_layout {nullptr};
 	QGridLayout *m_header_grid {nullptr};
 	QWidget *m_title_box {nullptr};
 	QWidget *m_actions_box {nullptr};
@@ -140,6 +148,7 @@ private:
 	QListWidget *m_list {nullptr};
 	QTimer *m_runtime_timer {nullptr};
 	bool m_header_compact {false};
+	double m_scale {1.0};
 
 	int m_observer_token = -1;
 };

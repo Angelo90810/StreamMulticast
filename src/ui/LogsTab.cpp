@@ -60,6 +60,7 @@ void LogsTab::setup_ui()
 	setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
 
 	auto *root = new QVBoxLayout(this);
+	m_root_layout = root;
 	root->setContentsMargins(16, 14, 16, 14);
 	root->setSpacing(12);
 
@@ -97,6 +98,17 @@ void LogsTab::setup_ui()
 	root->addWidget(m_view, 1);
 
 	connect(m_clear_btn, &QPushButton::clicked, this, &LogsTab::on_clear);
+}
+
+void LogsTab::set_ui_scale(double scale)
+{
+	if (!m_root_layout)
+		return;
+	const int margin_h = qMax(8, qRound(16 * scale));
+	const int margin_v = qMax(8, qRound(14 * scale));
+	m_root_layout->setContentsMargins(margin_h, margin_v, margin_h, margin_v);
+	m_root_layout->setSpacing(qMax(6, qRound(12 * scale)));
+	updateGeometry();
 }
 
 void LogsTab::append_entry(const LogEntry &entry)

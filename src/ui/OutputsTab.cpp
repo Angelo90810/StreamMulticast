@@ -201,10 +201,41 @@ void TargetCard::relayout(bool wide)
 
 void TargetCard::apply_responsive(int width)
 {
-	const bool wide = width >= 640;
+	const bool wide = width >= qRound(620.0 * m_scale);
 	if (wide != m_wide)
 		relayout(wide);
 	update_texts();
+}
+
+void TargetCard::set_ui_scale(double scale)
+{
+	m_scale = scale;
+	const int margin_h = qMax(8, qRound(14 * scale));
+	const int margin_v = qMax(7, qRound(12 * scale));
+	m_grid->setContentsMargins(margin_h, margin_v, margin_h, margin_v);
+	m_grid->setHorizontalSpacing(qMax(6, qRound(12 * scale)));
+	m_grid->setVerticalSpacing(qMax(6, qRound(10 * scale)));
+
+	const int icon_px = qMax(30, qRound(46 * scale));
+	if (m_icon_px != icon_px) {
+		m_icon_px = icon_px;
+		m_icon->setFixedSize(icon_px, icon_px);
+		m_icon->setPixmap(platform_icon(m_ep.server_url).pixmap(icon_px, icon_px));
+	}
+
+	const int ghost_px = qMax(16, qRound(22 * scale));
+	m_up_btn->setFixedSize(ghost_px, ghost_px);
+	m_down_btn->setFixedSize(ghost_px, ghost_px);
+
+	const int btn_h = qMax(20, qRound(30 * scale));
+	m_start_btn->setMinimumHeight(btn_h);
+	m_edit_btn->setMinimumHeight(btn_h);
+	m_delete_btn->setMinimumHeight(btn_h);
+	if (m_buttons && m_buttons->layout())
+		m_buttons->layout()->setSpacing(qMax(3, qRound(6 * scale)));
+
+	update_texts();
+	updateGeometry();
 }
 
 void TargetCard::resizeEvent(QResizeEvent *event)
@@ -393,6 +424,7 @@ void OutputsTab::setup_ui()
 	setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
 
 	auto *root = new QVBoxLayout(this);
+	m_root_layout = root;
 	root->setContentsMargins(16, 14, 16, 14);
 	root->setSpacing(12);
 
@@ -480,7 +512,7 @@ void OutputsTab::setup_ui()
 
 void OutputsTab::layout_header(int width)
 {
-	const bool compact = width < 560;
+	const bool compact = width < qRound(540.0 * m_scale);
 	if (compact == m_header_compact)
 		return;
 	m_header_compact = compact;
@@ -500,6 +532,28 @@ void OutputsTab::layout_header(int width)
 	m_header_grid->setColumnStretch(0, 1);
 }
 
+void OutputsTab::set_ui_scale(double scale)
+{
+	m_scale = scale;
+	if (m_root_layout) {
+		const int margin_h = qMax(8, qRound(16 * scale));
+		const int margin_v = qMax(8, qRound(14 * scale));
+		m_root_layout->setContentsMargins(margin_h, margin_v, margin_h, margin_v);
+		m_root_layout->setSpacing(qMax(6, qRound(12 * scale)));
+	}
+	if (m_header_grid) {
+		m_header_grid->setHorizontalSpacing(qMax(6, qRound(10 * scale)));
+		m_header_grid->setVerticalSpacing(qMax(6, qRound(10 * scale)));
+	}
+	if (m_actions_box && m_actions_box->layout())
+		m_actions_box->layout()->setSpacing(qMax(4, qRound(8 * scale)));
+
+	/* Fonts/paddings already updated by Theme::dock_stylesheet(); refresh the
+	 * reflow thresholds and every card's internal metrics. */
+	layout_header(width());
+	update_cards_geometry();
+}
+
 void OutputsTab::resizeEvent(QResizeEvent *event)
 {
 	QWidget::resizeEvent(event);
@@ -515,8 +569,9 @@ void OutputsTab::update_cards_geometry()
 		auto *card = qobject_cast<TargetCard *>(m_list->itemWidget(item));
 		if (!card)
 			continue;
+		card->set_ui_scale(m_scale);
 		card->apply_responsive(viewport_width);
-		item->setSizeHint(QSize(0, qMax(card->sizeHint().height(), 64)));
+		item->setSizeHint(QSize(0, qMax(card->sizeHint().height(), 56)));
 	}
 }
 
@@ -538,7 +593,7 @@ void OutputsTab::rebuild_list()
 		++index;
 		auto *item = new QListWidgetItem();
 		item->setData(Qt::UserRole, QString::fromStdString(ep.id));
-		item->setSizeHint(QSize(0, qMax(card->sizeHint().height(), 64)));
+		item->setSizeHint(QSize(0, qMax(card->sizeHint().height(), 56)));
 		m_list->addItem(item);
 		m_list->setItemWidget(item, card);
 

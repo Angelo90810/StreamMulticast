@@ -52,6 +52,7 @@ void SettingsTab::setup_ui(const std::string &config_path)
 	setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
 
 	auto *root = new QVBoxLayout(this);
+	m_root_layout = root;
 	root->setContentsMargins(16, 14, 16, 14);
 	root->setSpacing(12);
 
@@ -78,6 +79,7 @@ void SettingsTab::setup_ui(const std::string &config_path)
 	content->setObjectName(QStringLiteral("pageRoot"));
 	content->setAttribute(Qt::WA_StyledBackground, true);
 	auto *content_layout = new QVBoxLayout(content);
+	m_content_layout = content_layout;
 	content_layout->setContentsMargins(0, 0, 2, 0);
 	content_layout->setSpacing(12);
 
@@ -114,6 +116,7 @@ void SettingsTab::setup_ui(const std::string &config_path)
 	storage_buttons->addWidget(open_btn);
 	storage_buttons->addStretch(1);
 	storage_layout->addLayout(storage_buttons);
+	m_cards.append(storage_card);
 	content_layout->addWidget(storage_card);
 
 	/* ---- Per-target options ---- */
@@ -129,6 +132,7 @@ void SettingsTab::setup_ui(const std::string &config_path)
 	options_text->setObjectName(QStringLiteral("mutedText"));
 	options_text->setWordWrap(true);
 	options_layout->addWidget(options_text);
+	m_cards.append(options_card);
 	content_layout->addWidget(options_card);
 
 	/* ---- About ---- */
@@ -161,11 +165,34 @@ void SettingsTab::setup_ui(const std::string &config_path)
 	about_buttons->addWidget(repo_btn);
 	about_buttons->addStretch(1);
 	about_layout->addLayout(about_buttons);
+	m_cards.append(about_card);
 	content_layout->addWidget(about_card);
 
 	content_layout->addStretch(1);
 	scroll->setWidget(content);
 	root->addWidget(scroll, 1);
+}
+
+void SettingsTab::set_ui_scale(double scale)
+{
+	if (m_root_layout) {
+		const int margin_h = qMax(8, qRound(16 * scale));
+		const int margin_v = qMax(8, qRound(14 * scale));
+		m_root_layout->setContentsMargins(margin_h, margin_v, margin_h, margin_v);
+		m_root_layout->setSpacing(qMax(6, qRound(12 * scale)));
+	}
+	if (m_content_layout)
+		m_content_layout->setSpacing(qMax(6, qRound(12 * scale)));
+	for (QWidget *card : m_cards) {
+		if (!card || !card->layout())
+			continue;
+		const int margin_h = qMax(8, qRound(16 * scale));
+		const int margin_v = qMax(8, qRound(14 * scale));
+		card->layout()->setContentsMargins(margin_h, margin_v, margin_h, margin_v);
+		if (auto *vbox = qobject_cast<QVBoxLayout *>(card->layout()))
+			vbox->setSpacing(qMax(4, qRound(8 * scale)));
+	}
+	updateGeometry();
 }
 
 } // namespace smulti

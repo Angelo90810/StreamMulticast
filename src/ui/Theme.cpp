@@ -7,12 +7,16 @@ GPLv2 — see LICENSE for full text.
 
 #include "Theme.hpp"
 
+#include <QRegularExpression>
+#include <QtGlobal>
+
 namespace smulti {
 namespace Theme {
 
-QString dock_stylesheet()
+QString dock_stylesheet(double scale)
 {
-	return QStringLiteral(R"QSS(
+	scale = qBound(0.55, scale, 1.35);
+	const QString base = QStringLiteral(R"QSS(
 #StreamMulticastDock {
 	background-color: #14161c;
 }
@@ -309,6 +313,34 @@ QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
 	width: 0;
 }
 )QSS");
+
+	/* Scale every numeric px metric in the template. 1px borders stay 1px;
+	 * font sizes keep a readable 9px floor even in a very narrow dock. */
+	static const QRegularExpression px_re(QStringLiteral("(\\d+)px"));
+	QString out;
+	out.reserve(base.size() + 256);
+	qsizetype last = 0;
+	QRegularExpressionMatchIterator it = px_re.globalMatch(base);
+	while (it.hasNext()) {
+		const QRegularExpressionMatch match = it.next();
+		const qsizetype start = match.capturedStart();
+		out += base.mid(last, start - last);
+		const int value = match.captured(1).toInt();
+		const QString prefix = base.mid(qMax<qsizetype>(0, start - 14), start - qMax<qsizetype>(0, start - 14));
+		const bool is_font = prefix.contains(QStringLiteral("font-size:"));
+		int scaled;
+		if (value <= 1) {
+			scaled = value;
+		} else if (is_font) {
+			scaled = qMax(9, qRound(value * scale));
+		} else {
+			scaled = qMax(2, qRound(value * scale));
+		}
+		out += QString::number(scaled) + QStringLiteral("px");
+		last = match.capturedEnd();
+	}
+	out += base.mid(last);
+	return out;
 }
 
 QString dialog_stylesheet()
