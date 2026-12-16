@@ -13,16 +13,18 @@ GPLv2 — see LICENSE for full text.
 #include "../pipeline/OutputController.hpp"
 
 #include <QtWidgets/QWidget>
-#include <QtWidgets/QListWidget>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QLabel>
+#include <QtCore/QList>
 #include <QtCore/QTimer>
 
 #include <string>
 #include <vector>
 
+class QEvent;
 class QGridLayout;
 class QResizeEvent;
+class QScrollArea;
 class QVBoxLayout;
 
 namespace smulti {
@@ -30,10 +32,11 @@ namespace smulti {
 /**
  * TargetCard — one destination card styled like a web dashboard row.
  *
- * Wide layout (>= ~640 px): icon | name+url | status pill | actions.
+ * Wide layout: icon | name+url | status pill | actions on a single row.
  * Compact layout (narrow OBS dock): icon + name/url + pill on top, actions
- * below right-aligned. OutputsTab drives apply_responsive() and updates the
- * owning QListWidgetItem size hint after each reflow.
+ * below right-aligned. OutputsTab drives apply_responsive() and scale; the
+ * card is a normal layout child (no fixed list item height), so it is never
+ * vertically clipped.
  */
 class TargetCard : public QWidget {
 	Q_OBJECT
@@ -95,9 +98,9 @@ private:
 };
 
 /**
- * OutputsTab — "Outputs" tab: header, target cards, bulk actions.
- * Replaces the old Configure/Health split; health details are shown as the
- * live status pill tooltip.
+ * OutputsTab — "Outputs" tab: a single vertically scrollable page containing
+ * the header, target cards and bulk actions. Everything scrolls together,
+ * so small dock/window sizes never hide cards or the Stop all footer.
  */
 class OutputsTab : public QWidget {
 	Q_OBJECT
@@ -112,6 +115,7 @@ public:
 
 protected:
 	void resizeEvent(QResizeEvent *event) override;
+	bool eventFilter(QObject *watched, QEvent *event) override;
 
 private slots:
 	void on_add_endpoint();
@@ -121,7 +125,6 @@ private slots:
 	void on_manual_stop(const std::string &id);
 	void on_start_all();
 	void on_stop_all();
-	void on_list_reorder();
 	void on_move_endpoint(const std::string &id, int delta);
 	void refresh_runtime_states();
 
@@ -137,6 +140,9 @@ private:
 	EventLog         &m_log;
 
 	QVBoxLayout *m_root_layout {nullptr};
+	QScrollArea *m_scroll {nullptr};
+	QWidget *m_content {nullptr};
+	QVBoxLayout *m_content_layout {nullptr};
 	QGridLayout *m_header_grid {nullptr};
 	QWidget *m_title_box {nullptr};
 	QWidget *m_actions_box {nullptr};
@@ -145,7 +151,9 @@ private:
 	QPushButton *m_stop_all_btn {nullptr};
 	QLabel *m_persist_banner {nullptr};
 	QLabel *m_empty_label {nullptr};
-	QListWidget *m_list {nullptr};
+	QWidget *m_cards_box {nullptr};
+	QVBoxLayout *m_cards_layout {nullptr};
+	QList<TargetCard *> m_cards;
 	QTimer *m_runtime_timer {nullptr};
 	bool m_header_compact {false};
 	double m_scale {1.0};

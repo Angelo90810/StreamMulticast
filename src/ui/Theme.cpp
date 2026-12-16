@@ -280,6 +280,9 @@ QScrollArea#pageScroll {
 	background: transparent;
 	border: none;
 }
+QScrollArea#pageScroll > QWidget > QWidget {
+	background: transparent;
+}
 QScrollBar:vertical {
 	background: transparent;
 	width: 8px;
@@ -340,6 +343,52 @@ QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
 		last = match.capturedEnd();
 	}
 	out += base.mid(last);
+
+	/* Scrollbars stay a usable fixed size regardless of scale: a narrow dock
+	 * still needs a clearly visible, grabbable vertical scrollbar. */
+	out += QStringLiteral(R"QSS(
+QScrollBar:vertical {
+	background: #0f1116;
+	width: 11px;
+	margin: 0px;
+	border-left: 1px solid #262b37;
+}
+QScrollBar::handle:vertical {
+	background: #4c566e;
+	border-radius: 4px;
+	min-height: 28px;
+	margin: 2px;
+}
+QScrollBar::handle:vertical:hover {
+	background: #63708e;
+}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+	height: 0px;
+	background: transparent;
+}
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
+	background: transparent;
+}
+QScrollBar:horizontal {
+	background: #0f1116;
+	height: 11px;
+	margin: 0px;
+	border-top: 1px solid #262b37;
+}
+QScrollBar::handle:horizontal {
+	background: #4c566e;
+	border-radius: 4px;
+	min-width: 28px;
+	margin: 2px;
+}
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
+	width: 0px;
+	background: transparent;
+}
+QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {
+	background: transparent;
+}
+)QSS");
 	return out;
 }
 

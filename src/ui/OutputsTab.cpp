@@ -12,12 +12,13 @@ GPLv2 — see LICENSE for full text.
 #include <QtWidgets/QVBoxLayout>
 #include <QtWidgets/QHBoxLayout>
 #include <QtWidgets/QGridLayout>
+#include <QtWidgets/QScrollArea>
 #include <QtWidgets/QSizePolicy>
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QStyle>
 #include <QtWidgets/QFrame>
-#include <QtWidgets/QListWidgetItem>
-#include <QtCore/QAbstractItemModel>
+#include <QtCore/QEvent>
+#include <QtCore/QMargins>
 #include <QtCore/QMetaObject>
 #include <QtCore/QTimer>
 #include <QtGui/QFontMetrics>
@@ -69,7 +70,7 @@ TargetCard::TargetCard(const Endpoint &ep, QWidget *parent)
 {
 	setObjectName(QStringLiteral("targetCard"));
 	setAttribute(Qt::WA_StyledBackground, true);
-	setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+	setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 	setMinimumSize(0, 0);
 	setup_ui();
 	update_state(ep);
@@ -196,12 +197,16 @@ void TargetCard::relayout(bool wide)
 		m_grid->addWidget(m_buttons, 1, 1, 1, 2, Qt::AlignRight);
 	}
 	m_grid->setColumnStretch(1, 1);
+	m_grid->invalidate();
 	updateGeometry();
 }
 
 void TargetCard::apply_responsive(int width)
 {
-	const bool wide = width >= qRound(620.0 * m_scale);
+	const int threshold = qRound(620.0 * m_scale);
+	/* Small hysteresis so a scrollbar appearing/disappearing (11px width
+	 * change) cannot flip the layout back and forth. */
+	const bool wide = m_wide ? (width >= threshold - 12) : (width >= threshold + 12);
 	if (wide != m_wide)
 		relayout(wide);
 	update_texts();
@@ -223,7 +228,7 @@ void TargetCard::set_ui_scale(double scale)
 		m_icon->setPixmap(platform_icon(m_ep.server_url).pixmap(icon_px, icon_px));
 	}
 
-	const int ghost_px = qMax(16, qRound(22 * scale));
+	const int ghost_px = qMax(15, qRound(22 * scale));
 	m_up_btn->setFixedSize(ghost_px, ghost_px);
 	m_down_btn->setFixedSize(ghost_px, ghost_px);
 
@@ -232,9 +237,10 @@ void TargetCard::set_ui_scale(double scale)
 	m_edit_btn->setMinimumHeight(btn_h);
 	m_delete_btn->setMinimumHeight(btn_h);
 	if (m_buttons && m_buttons->layout())
-		m_buttons->layout()->setSpacing(qMax(3, qRound(6 * scale)));
+		m_buttons->layout()->setSpacing(qMax(2, qRound(6 * scale)));
 
 	update_texts();
+	m_grid->invalidate();
 	updateGeometry();
 }
 
@@ -263,7 +269,7 @@ void TargetCard::update_state(const Endpoint &ep)
 	m_url_label->setToolTip(m_full_url);
 
 	if (url_changed)
-		m_icon->setPixmap(platform_icon(ep.server_url).pixmap(46, 46));
+		m_icon->setPixmap(platform_icon(ep.server_url).pixmap(m_icon_px, m_icon_px));
 
 	update_texts();
 	update_runtime(m_state, m_last_error, m_manual_override);
@@ -425,15 +431,35 @@ void OutputsTab::setup_ui()
 
 	auto *root = new QVBoxLayout(this);
 	m_root_layout = root;
-	root->setContentsMargins(16, 14, 16, 14);
-	root->setSpacing(12);
+	root->setContentsMargins(0, 0, 0, 0);
+	root->setSpacing(0);
+
+	/* The whole page lives inside a vertical scroll area. Small docks show
+	 * a scrollbar instead of clipping the cards or the Stop all footer. */
+	m_scroll = new QScrollArea(this);
+	m_scroll->setObjectName(QStringLiteral("pageScroll"));
+	m_scroll->setWidgetResizable(true);
+	m_scroll->setFrameShape(QFrame::NoFrame);
+	m_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	m_scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+	m_scroll->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
+	m_scroll->viewport()->installEventFilter(this);
+
+	m_content = new QWidget(m_scroll);
+	m_content->setObjectName(QStringLiteral("pageRoot"));
+	m_content->setAttribute(Qt::WA_StyledBackground, true);
+	m_content->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+
+	m_content_layout = new QVBoxLayout(m_content);
+	m_content_layout->setContentsMargins(16, 14, 16, 14);
+	m_content_layout->setSpacing(12);
 
 	m_header_grid = new QGridLayout();
 	m_header_grid->setContentsMargins(0, 0, 0, 0);
 	m_header_grid->setHorizontalSpacing(10);
-	m_header_grid->setVerticalSpacing(10);
+	m_header_grid->setVerticalSpacing(8);
 
-	m_title_box = new QWidget(this);
+	m_title_box = new QWidget(m_content);
 	auto *title_layout = new QVBoxLayout(m_title_box);
 	title_layout->setContentsMargins(0, 0, 0, 0);
 	title_layout->setSpacing(2);
@@ -444,7 +470,7 @@ void OutputsTab::setup_ui()
 	title_layout->addWidget(title_label);
 	title_layout->addWidget(subtitle_label);
 
-	m_actions_box = new QWidget(this);
+	m_actions_box = new QWidget(m_content);
 	auto *actions_layout = new QHBoxLayout(m_actions_box);
 	actions_layout->setContentsMargins(0, 0, 0, 0);
 	actions_layout->setSpacing(8);
@@ -460,9 +486,9 @@ void OutputsTab::setup_ui()
 	m_header_grid->addWidget(m_title_box, 0, 0);
 	m_header_grid->addWidget(m_actions_box, 0, 1, Qt::AlignRight | Qt::AlignVCenter);
 	m_header_grid->setColumnStretch(0, 1);
-	root->addLayout(m_header_grid);
+	m_content_layout->addLayout(m_header_grid);
 
-	m_persist_banner = new QLabel(this);
+	m_persist_banner = new QLabel(m_content);
 	m_persist_banner->setWordWrap(true);
 	m_persist_banner->setMinimumWidth(0);
 	m_persist_banner->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -470,42 +496,41 @@ void OutputsTab::setup_ui()
 		"background: #3a2024; color: #ffb3b6; border: 1px solid #5a2e33; "
 		"border-radius: 8px; padding: 8px;");
 	m_persist_banner->setVisible(false);
-	root->addWidget(m_persist_banner);
+	m_content_layout->addWidget(m_persist_banner);
 
 	m_empty_label = new QLabel(
-		tr("No stream targets yet.\nAdd a destination with “+ Add target”."), this);
+		tr("No stream targets yet.\nAdd a destination with “+ Add target”."), m_content);
 	m_empty_label->setObjectName(QStringLiteral("emptyLabel"));
 	m_empty_label->setAlignment(Qt::AlignCenter);
 	m_empty_label->setWordWrap(true);
-	m_empty_label->setMinimumSize(0, 0);
-	m_empty_label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
-	root->addWidget(m_empty_label, 1);
+	m_empty_label->setMinimumHeight(90);
+	m_empty_label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+	m_content_layout->addWidget(m_empty_label);
 
-	m_list = new QListWidget(this);
-	m_list->setObjectName(QStringLiteral("targetList"));
-	m_list->setMinimumSize(0, 0);
-	m_list->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
-	m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-	m_list->setDragDropMode(QAbstractItemView::InternalMove);
-	m_list->setDefaultDropAction(Qt::MoveAction);
-	m_list->setSelectionMode(QAbstractItemView::NoSelection);
-	m_list->setFrameShape(QFrame::NoFrame);
-	m_list->setSpacing(8);
-	root->addWidget(m_list, 1);
+	m_cards_box = new QWidget(m_content);
+	m_cards_box->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+	m_cards_layout = new QVBoxLayout(m_cards_box);
+	m_cards_layout->setContentsMargins(0, 0, 0, 0);
+	m_cards_layout->setSpacing(10);
+	m_content_layout->addWidget(m_cards_box);
+
+	m_content_layout->addStretch(1);
 
 	auto *footer = new QHBoxLayout();
 	footer->setContentsMargins(0, 0, 0, 0);
 	footer->addStretch(1);
-	m_stop_all_btn = new QPushButton(tr("Stop all"), this);
+	m_stop_all_btn = new QPushButton(tr("Stop all"), m_content);
 	m_stop_all_btn->setObjectName(QStringLiteral("dangerOutline"));
 	m_stop_all_btn->setCursor(Qt::PointingHandCursor);
 	footer->addWidget(m_stop_all_btn);
-	root->addLayout(footer);
+	m_content_layout->addLayout(footer);
+
+	m_scroll->setWidget(m_content);
+	root->addWidget(m_scroll);
 
 	connect(m_add_btn, &QPushButton::clicked, this, &OutputsTab::on_add_endpoint);
 	connect(m_start_all_btn, &QPushButton::clicked, this, &OutputsTab::on_start_all);
 	connect(m_stop_all_btn, &QPushButton::clicked, this, &OutputsTab::on_stop_all);
-	connect(m_list->model(), &QAbstractItemModel::rowsMoved, this, &OutputsTab::on_list_reorder);
 
 	rebuild_list();
 }
@@ -530,72 +555,110 @@ void OutputsTab::layout_header(int width)
 		                         Qt::AlignRight | Qt::AlignVCenter);
 	}
 	m_header_grid->setColumnStretch(0, 1);
+	m_header_grid->invalidate();
+	updateGeometry();
+}
+
+static int OutputsTab_viewport_width(QScrollArea *scroll, int fallback)
+{
+	if (!scroll)
+		return fallback;
+	const int w = scroll->viewport()->width();
+	return w > 0 ? w : fallback;
 }
 
 void OutputsTab::set_ui_scale(double scale)
 {
 	m_scale = scale;
-	if (m_root_layout) {
+	if (m_content_layout) {
 		const int margin_h = qMax(8, qRound(16 * scale));
 		const int margin_v = qMax(8, qRound(14 * scale));
-		m_root_layout->setContentsMargins(margin_h, margin_v, margin_h, margin_v);
-		m_root_layout->setSpacing(qMax(6, qRound(12 * scale)));
+		m_content_layout->setContentsMargins(margin_h, margin_v, margin_h, margin_v);
+		m_content_layout->setSpacing(qMax(6, qRound(12 * scale)));
 	}
 	if (m_header_grid) {
 		m_header_grid->setHorizontalSpacing(qMax(6, qRound(10 * scale)));
-		m_header_grid->setVerticalSpacing(qMax(6, qRound(10 * scale)));
+		m_header_grid->setVerticalSpacing(qMax(6, qRound(8 * scale)));
 	}
 	if (m_actions_box && m_actions_box->layout())
 		m_actions_box->layout()->setSpacing(qMax(4, qRound(8 * scale)));
+	if (m_cards_layout)
+		m_cards_layout->setSpacing(qMax(6, qRound(10 * scale)));
+	if (m_empty_label)
+		m_empty_label->setMinimumHeight(qMax(60, qRound(90 * scale)));
 
 	/* Fonts/paddings already updated by Theme::dock_stylesheet(); refresh the
 	 * reflow thresholds and every card's internal metrics. */
-	layout_header(width());
+	layout_header(OutputsTab_viewport_width(m_scroll, width()));
 	update_cards_geometry();
 }
 
 void OutputsTab::resizeEvent(QResizeEvent *event)
 {
 	QWidget::resizeEvent(event);
-	layout_header(event->size().width());
+	layout_header(OutputsTab_viewport_width(m_scroll, event->size().width()));
 	update_cards_geometry();
+}
+
+bool OutputsTab::eventFilter(QObject *watched, QEvent *event)
+{
+	if (m_scroll && watched == m_scroll->viewport() && event->type() == QEvent::Resize) {
+		layout_header(m_scroll->viewport()->width());
+		update_cards_geometry();
+	}
+	return QWidget::eventFilter(watched, event);
 }
 
 void OutputsTab::update_cards_geometry()
 {
-	const int viewport_width = m_list->viewport()->width();
-	for (int i = 0; i < m_list->count(); ++i) {
-		QListWidgetItem *item = m_list->item(i);
-		auto *card = qobject_cast<TargetCard *>(m_list->itemWidget(item));
-		if (!card)
-			continue;
-		card->set_ui_scale(m_scale);
-		card->apply_responsive(viewport_width);
-		item->setSizeHint(QSize(0, qMax(card->sizeHint().height(), 56)));
+	int margins = 0;
+	if (m_content_layout) {
+		const QMargins m = m_content_layout->contentsMargins();
+		margins = m.left() + m.right();
 	}
+	const int viewport_width = OutputsTab_viewport_width(m_scroll, width());
+	const int avail = qMax(120, viewport_width - margins);
+	for (TargetCard *card : m_cards) {
+		card->set_ui_scale(m_scale);
+		card->apply_responsive(avail);
+	}
+	if (m_cards_layout) {
+		m_cards_layout->invalidate();
+		m_cards_layout->activate();
+	}
+	if (m_cards_box)
+		m_cards_box->updateGeometry();
+	if (m_content_layout) {
+		m_content_layout->invalidate();
+		m_content_layout->activate();
+	}
+	if (m_content)
+		m_content->updateGeometry();
 }
 
 void OutputsTab::rebuild_list()
 {
-	m_list->clear();
+	for (TargetCard *card : m_cards) {
+		m_cards_layout->removeWidget(card);
+		delete card;
+	}
+	m_cards.clear();
 
 	const auto endpoints = m_registry.all();
 	const bool empty = endpoints.empty();
 	m_empty_label->setVisible(empty);
-	m_list->setVisible(!empty);
+	m_cards_box->setVisible(!empty);
 	m_stop_all_btn->setVisible(!empty);
 
 	const int last_index = static_cast<int>(endpoints.size()) - 1;
 	int index = 0;
 	for (const auto &ep : endpoints) {
-		auto *card = new TargetCard(ep, nullptr);
+		auto *card = new TargetCard(ep, m_cards_box);
+		card->set_ui_scale(m_scale);
 		card->set_move_enabled(index > 0, index < last_index);
 		++index;
-		auto *item = new QListWidgetItem();
-		item->setData(Qt::UserRole, QString::fromStdString(ep.id));
-		item->setSizeHint(QSize(0, qMax(card->sizeHint().height(), 56)));
-		m_list->addItem(item);
-		m_list->setItemWidget(item, card);
+		m_cards_layout->addWidget(card);
+		m_cards.append(card);
 
 		connect(card, &TargetCard::editRequested, this, &OutputsTab::on_edit_endpoint);
 		connect(card, &TargetCard::deleteRequested, this, &OutputsTab::on_delete_endpoint);
@@ -720,20 +783,6 @@ void OutputsTab::on_stop_all()
 	refresh_runtime_states();
 }
 
-void OutputsTab::on_list_reorder()
-{
-	std::vector<std::string> ordered_ids;
-	ordered_ids.reserve(static_cast<size_t>(m_list->count()));
-	for (int i = 0; i < m_list->count(); ++i)
-		ordered_ids.push_back(m_list->item(i)->data(Qt::UserRole).toString().toStdString());
-	m_registry.reorder(ordered_ids);
-
-	/* QListWidget's internal move does not reliably carry item widgets
-	 * along, and the ▲/▼ enabled states depend on position. Rebuild the
-	 * cards once the drop event has fully unwound. */
-	QTimer::singleShot(0, this, [this]() { rebuild_list(); });
-}
-
 void OutputsTab::on_move_endpoint(const std::string &id, int delta)
 {
 	const auto endpoints = m_registry.all(); /* sorted by sort_order */
@@ -791,12 +840,7 @@ void OutputsTab::refresh_runtime_states()
 	m_start_all_btn->setEnabled(any_enabled);
 	m_stop_all_btn->setEnabled(any_enabled);
 
-	for (int i = 0; i < m_list->count(); ++i) {
-		QListWidgetItem *item = m_list->item(i);
-		auto *card = qobject_cast<TargetCard *>(m_list->itemWidget(item));
-		if (!card)
-			continue;
-
+	for (TargetCard *card : m_cards) {
 		auto ctrl = m_registry.controller_for(card->endpoint_id());
 		if (ctrl)
 			card->update_runtime(ctrl->state(), ctrl->last_error(),
@@ -814,14 +858,11 @@ void OutputsTab::on_registry_changed(ChangeKind kind, const Endpoint &ep)
 		return;
 	}
 
-	for (int i = 0; i < m_list->count(); ++i) {
-		QListWidgetItem *item = m_list->item(i);
-		if (item->data(Qt::UserRole).toString().toStdString() != ep.id)
-			continue;
-		auto *card = qobject_cast<TargetCard *>(m_list->itemWidget(item));
-		if (card)
+	for (TargetCard *card : m_cards) {
+		if (card->endpoint_id() == ep.id) {
 			card->update_state(ep);
-		break;
+			break;
+		}
 	}
 	refresh_runtime_states();
 }

@@ -12,6 +12,7 @@ GPLv2 — see LICENSE for full text.
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QSizePolicy>
 #include <QtWidgets/QFrame>
+#include <QtWidgets/QScrollBar>
 #include <QtCore/QDateTime>
 
 #include <vector>
@@ -136,10 +137,17 @@ void LogsTab::on_refresh_timer()
 	}
 
 	const std::vector<LogEntry> entries = m_log.since(m_last_seq);
+	if (entries.empty())
+		return;
+
+	QScrollBar *sb = m_view->verticalScrollBar();
+	const bool follow_tail = sb->value() >= sb->maximum() - 4;
 	for (const auto &entry : entries) {
 		append_entry(entry);
 		m_last_seq = entry.seq;
 	}
+	if (follow_tail)
+		sb->setValue(sb->maximum());
 }
 
 void LogsTab::on_clear()
