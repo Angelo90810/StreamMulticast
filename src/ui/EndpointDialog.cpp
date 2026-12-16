@@ -6,6 +6,7 @@ GPLv2 — see LICENSE for full text.
 */
 
 #include "EndpointDialog.hpp"
+#include "Theme.hpp"
 #include "../core/ObsServiceImport.hpp"
 
 #include <QtWidgets/QVBoxLayout>
@@ -41,6 +42,7 @@ EndpointDialog::EndpointDialog(const Endpoint &ep,
 {
 	setWindowTitle(tr("Endpoint Settings"));
 	setModal(true);
+	setStyleSheet(Theme::dialog_stylesheet());
 	/* Do not impose a fixed logical minimum before we know which monitor
 	 * owns the dialog. showEvent() derives a safe minimum from that monitor's
 	 * usable work area (already DPI-aware in Qt). */
@@ -114,6 +116,7 @@ void EndpointDialog::setup_ui()
 	m_key_edit->setEchoMode(QLineEdit::Password);
 	m_key_edit->setPlaceholderText(tr("Stream key"));
 	m_show_key_btn = new QPushButton(tr("Show"), connection_group);
+	m_show_key_btn->setObjectName(QStringLiteral("dialogButton"));
 	m_show_key_btn->setCheckable(true);
 	m_show_key_btn->setMinimumWidth(64);
 	key_row->addWidget(m_key_edit, 1);
@@ -124,6 +127,7 @@ void EndpointDialog::setup_ui()
 	import_row->setContentsMargins(0, 0, 0, 0);
 	import_row->setSpacing(6);
 	m_import_btn = new QPushButton(tr("Import connection from OBS"), connection_group);
+	m_import_btn->setObjectName(QStringLiteral("dialogButton"));
 	m_import_btn->setToolTip(
 		tr("Copies the active OBS profile's server URL and stream key into this endpoint."));
 	import_row->addWidget(m_import_btn);
@@ -210,13 +214,18 @@ void EndpointDialog::setup_ui()
 	auto *behavior_layout = new QVBoxLayout(behavior_group);
 	behavior_layout->setContentsMargins(10, 8, 10, 10);
 	behavior_layout->setSpacing(5);
+	m_enabled_cb = new QCheckBox(
+		tr("Enabled — this target can go live"), behavior_group);
+	m_enabled_cb->setToolTip(
+		tr("Disabled targets show as Disabled on the Outputs tab and never start automatically."));
 	m_linked_cb = new QCheckBox(
 		tr("Start and stop automatically with OBS main stream"), behavior_group);
 	auto *manual_hint = new QLabel(
-		tr("Each endpoint always has separate Start and Stop buttons. Manual commands override automatic linking until the next OBS main-stream transition."),
+		tr("Each target always has its own Start / Stop button on the Outputs tab. Manual commands override automatic linking until the next OBS main-stream transition."),
 		behavior_group);
 	manual_hint->setWordWrap(true);
 	manual_hint->setStyleSheet("color: palette(mid);");
+	behavior_layout->addWidget(m_enabled_cb);
 	behavior_layout->addWidget(m_linked_cb);
 	behavior_layout->addWidget(manual_hint);
 	content_layout->addWidget(behavior_group);
@@ -240,6 +249,9 @@ void EndpointDialog::setup_ui()
 	m_test_btn = new QPushButton(tr("How to Test"), this);
 	m_save_btn = new QPushButton(tr("Save"), this);
 	m_cancel_btn = new QPushButton(tr("Cancel"), this);
+	m_test_btn->setObjectName(QStringLiteral("cardButton"));
+	m_save_btn->setObjectName(QStringLiteral("primaryButton"));
+	m_cancel_btn->setObjectName(QStringLiteral("cardButton"));
 	m_save_btn->setDefault(true);
 	btn_row->addWidget(m_test_btn);
 	btn_row->addStretch();
@@ -317,6 +329,7 @@ void EndpointDialog::populate_from_endpoint()
 	m_bitrate_spin->setValue(m_endpoint.video_bitrate_kbps);
 	m_keyint_spin->setValue(m_endpoint.keyframe_interval_sec);
 	m_linked_cb->setChecked(m_endpoint.linked_to_main);
+	m_enabled_cb->setChecked(m_endpoint.enabled);
 
 	auto set_data = [](QComboBox *box, int value) {
 		for (int i = 0; i < box->count(); ++i) {
@@ -455,6 +468,7 @@ Endpoint EndpointDialog::collect_from_form() const
 	ep.orientation = static_cast<OutputOrientation>(
 		m_orientation_cb->currentData().toInt());
 	ep.linked_to_main = m_linked_cb->isChecked();
+	ep.enabled = m_enabled_cb->isChecked();
 	return ep;
 }
 

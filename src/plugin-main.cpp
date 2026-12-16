@@ -23,6 +23,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "plugin-support.h"
 #include "core/ConfigStore.hpp"
 #include "core/EndpointRegistry.hpp"
+#include "core/EventLog.hpp"
 #include "pipeline/ControllerReaper.hpp"
 #include "pipeline/HealthSampler.hpp"
 #include "pipeline/OutputController.hpp"
@@ -34,6 +35,8 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <QTimer>
 #include <memory>
 #include <atomic>
+#include <string>
+#include <unordered_map>
 
 OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE("streammulticast", "en-US")
@@ -45,9 +48,99 @@ static std::unique_ptr<smulti::ControllerReaper>  g_reaper;
 static std::unique_ptr<smulti::ConfigStore>      g_config_store;
 static std::unique_ptr<smulti::EndpointRegistry> g_registry;
 static std::unique_ptr<smulti::HealthSampler>    g_health_sampler;
+static std::unique_ptr<smulti::EventLog>         g_event_log;
 static std::unique_ptr<QTimer>                    g_lifecycle_timer;
 static std::atomic<bool>                          g_exiting {false};
 static smulti::MultistreamDock *                 g_dock = nullptr; /* owned by Qt only if registration succeeded — see obs_module_load */
+
+/* Last runtime state per endpoint, used only to turn state transitions into
+ * human-readable Logs-tab entries without touching pipeline internals. */
+namespace {
+struct TrackedEndpointState {
+	smulti::OutputState state {smulti::OutputState::Idle};
+	std::string         last_error;
+};
+std::unordered_map<std::string, TrackedEndpointState> g_tracked_states;
+
+const char *state_log_text(smulti::OutputState state)
+{
+	switch (state) {
+	case smulti::OutputState::Starting:     return "Connecting…";
+	case smulti::OutputState::Live:         return "Live";
+	case smulti::OutputState::Reconnecting: return "Reconnecting…";
+	case smulti::OutputState::FailedHard:   return "Connection failed";
+	case smulti::OutputState::Stopping:     return "Stopping…";
+	case smulti::OutputState::Idle:
+	default:                                return "Stopped";
+	}
+}
+} // namespace
+
+/* Turn OutputController state transitions into EventLog entries for the
+ * Logs tab. Runs on the Qt main thread from the lifecycle timer. */
+static void track_state_changes()
+{
+	if (!g_registry || !g_event_log)
+		return;
+
+	for (const auto &ep : g_registry->all()) {
+		auto ctrl = g_registry->controller_for(ep.id);
+		if (!ctrl)
+			continue;
+		const smulti::OutputState state = ctrl->state();
+		const std::string error = ctrl->last_error();
+
+		auto it = g_tracked_states.find(ep.id);
+		const bool had_prev = it != g_tracked_states.end();
+		smulti::OutputState prev_state = smulti::OutputState::Idle;
+		if (!had_prev) {
+			TrackedEndpointState initial;
+			initial.state = state;
+			initial.last_error = error;
+			g_tracked_states.emplace(ep.id, std::move(initial));
+			if (state == smulti::OutputState::Idle)
+				continue;
+		} else {
+			if (it->second.state == state && it->second.last_error == error)
+				continue;
+			prev_state = it->second.state;
+			if (state == smulti::OutputState::Idle &&
+			    prev_state == smulti::OutputState::Idle) {
+				it->second.last_error = error;
+				continue;
+			}
+			it->second.state = state;
+			it->second.last_error = error;
+		}
+
+		smulti::LogLevel level = smulti::LogLevel::Info;
+		std::string message = state_log_text(state);
+		switch (state) {
+		case smulti::OutputState::Live:
+			level = smulti::LogLevel::Success;
+			break;
+		case smulti::OutputState::Reconnecting:
+			level = smulti::LogLevel::Warning;
+			if (!error.empty())
+				message += " — " + error;
+			break;
+		case smulti::OutputState::FailedHard:
+			level = smulti::LogLevel::Error;
+			if (!error.empty())
+				message += " — " + error;
+			break;
+		case smulti::OutputState::Idle:
+			if (had_prev && prev_state == smulti::OutputState::FailedHard) {
+				level = smulti::LogLevel::Warning;
+				message = "Stopped after failure";
+			}
+			break;
+		default:
+			break;
+		}
+		g_event_log->push(level, ep.name, message);
+	}
+}
 
 /* -----------------------------------------------------------------------
  * Lifecycle coordinator
@@ -109,6 +202,11 @@ static void on_frontend_event(enum obs_frontend_event event, void * /*private_da
 				ctrl->reset_manual_override();
 		}
 		obs_log(LOG_INFO, "OBS main stream state changed — reconciling linked endpoints");
+		if (g_event_log)
+			g_event_log->push(smulti::LogLevel::Info, "OBS",
+			                  event == OBS_FRONTEND_EVENT_STREAMING_STARTED
+			                      ? "Main stream started"
+			                      : "Main stream stopped");
 		reconcile_output_lifecycle();
 	} else if (event == OBS_FRONTEND_EVENT_SCENE_CHANGED ||
 	           event == OBS_FRONTEND_EVENT_TRANSITION_CHANGED ||
@@ -175,6 +273,11 @@ bool obs_module_load()
 		obs_log(LOG_WARNING, "ConfigStore load failed — starting with empty config");
 	}
 
+	/* 2b. Activity log (feeds the Logs tab; buffer lives as long as the module) */
+	g_event_log = std::make_unique<smulti::EventLog>();
+	g_event_log->push(smulti::LogLevel::Info, "Plugin",
+	                  std::string("StreamMulticast v") + PLUGIN_VERSION + " loaded");
+
 	/* 3. Boot endpoint registry — populates from config store */
 	g_registry = std::make_unique<smulti::EndpointRegistry>(*g_config_store, *g_reaper);
 
@@ -190,13 +293,15 @@ bool obs_module_load()
 	g_lifecycle_timer->setInterval(250);
 	QObject::connect(g_lifecycle_timer.get(), &QTimer::timeout, []() {
 		reconcile_output_lifecycle();
+		track_state_changes();
 	});
 	g_lifecycle_timer->start();
 
 	/* 6. Create and register the dock widget.
 	 * obs_frontend_add_dock_by_id(const char *id, const char *title,
 	 * void *widget) — OBS 30.0+, unchanged through OBS 32/33. */
-	g_dock = new smulti::MultistreamDock(*g_registry, *g_health_sampler);
+	g_dock = new smulti::MultistreamDock(*g_registry, *g_health_sampler, *g_event_log,
+	                                     g_config_store->config_path());
 
 	/* obs_frontend_add_dock_by_id() returns false BEFORE calling setWidget()
 	 * on a duplicate dock id (see OBSStudioAPI.cpp: the id-collision check
@@ -219,6 +324,7 @@ bool obs_module_load()
 	/* Catch up linked endpoints immediately, including plugin reload while
 	 * OBS is already live. The timer keeps this invariant true afterwards. */
 	reconcile_output_lifecycle();
+	track_state_changes();
 
 	obs_log(LOG_INFO, "StreamMulticast v%s loaded successfully", PLUGIN_VERSION);
 	return true;
@@ -277,6 +383,9 @@ void obs_module_unload()
 		obs_frontend_remove_dock("avanatro_streammulticast");
 	g_dock = nullptr;
 
+	if (g_event_log)
+		g_event_log->clear();
+
 	/* Destroying the registry enqueues every remaining OutputController to
 	 * the reaper (see EndpointRegistry::~EndpointRegistry) instead of
 	 * blocking here inside obs_output_release().  g_reaper->shutdown() then
@@ -291,6 +400,7 @@ void obs_module_unload()
 	g_reaper.reset();
 
 	g_config_store.reset();
+	g_event_log.reset();
 
 	obs_log(LOG_INFO, "StreamMulticast unloaded");
 }

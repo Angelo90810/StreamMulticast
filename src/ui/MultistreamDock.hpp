@@ -9,30 +9,30 @@ GPLv2 — see LICENSE for full text.
 
 #include <QtWidgets/QWidget>
 #include <QtWidgets/QTabWidget>
-#include <memory>
+#include <string>
 
 namespace smulti {
 
 class EndpointRegistry;
 class HealthSampler;
-class HealthTab;
-class ConfigTab;
+class EventLog;
+class OutputsTab;
+class LogsTab;
+class SettingsTab;
 
 /**
  * MultistreamDock — top-level Qt widget registered as an OBS dock.
  *
- * Hosts a QTabWidget with two tabs:
- *   Tab 0 — "Health"    (HealthTab — Live-Grid)
- *   Tab 1 — "Configure" (ConfigTab — Endpoint-Karten)
+ * Styled as a self-contained dark dashboard (Qt Style Sheets in Theme.cpp)
+ * with three tabs:
+ *   Outputs  — target cards, "+ Add target", "Start all", "Stop all"
+ *   Logs     — activity console fed by EventLog
+ *   Settings — config file location and plugin info
  *
  * Registered via obs_frontend_add_dock_by_id("avanatro_streammulticast", ...).
- * The dock is parented to OBS's QMainWindow ONLY on the success path of that
- * call — OBSStudioAPI::obs_frontend_add_dock_by_id() returns false BEFORE
- * calling setWidget() when the dock id is already registered, in which case
- * the caller (plugin-main.cpp) still owns this object and is responsible for
- * deleting it.  On success, Qt takes ownership and plugin-main.cpp must not
- * delete it — it explicitly unregisters it instead, via
- * obs_frontend_remove_dock(), in obs_module_unload().
+ * Ownership rule unchanged: on success Qt owns the dock and plugin-main
+ * unregisters it via obs_frontend_remove_dock(); on failure the caller
+ * still owns and deletes it.
  */
 class MultistreamDock : public QWidget {
 	Q_OBJECT
@@ -40,21 +40,25 @@ class MultistreamDock : public QWidget {
 public:
 	explicit MultistreamDock(EndpointRegistry &registry,
 	                         HealthSampler    &sampler,
+	                         EventLog         &log,
+	                         const std::string &config_path,
 	                         QWidget          *parent = nullptr);
 	~MultistreamDock() override = default;
 
 	QSize minimumSizeHint() const override { return QSize(0, 0); }
-	QSize sizeHint() const override { return QSize(280, 260); }
+	QSize sizeHint() const override { return QSize(420, 340); }
 
 private:
-	void setup_ui();
+	void setup_ui(const std::string &config_path);
 
 	EndpointRegistry &m_registry;
 	HealthSampler    &m_sampler;
+	EventLog         &m_log;
 
-	QTabWidget *m_tabs      {nullptr};
-	HealthTab  *m_health_tab{nullptr};
-	ConfigTab  *m_config_tab{nullptr};
+	QTabWidget  *m_tabs         {nullptr};
+	OutputsTab  *m_outputs_tab  {nullptr};
+	LogsTab     *m_logs_tab     {nullptr};
+	SettingsTab *m_settings_tab {nullptr};
 };
 
 } // namespace smulti

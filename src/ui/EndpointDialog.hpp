@@ -80,6 +80,7 @@ private:
 	QComboBox *m_audio_cb {nullptr};
 
 	/* Behaviour */
+	QCheckBox *m_enabled_cb {nullptr};
 	QCheckBox *m_linked_cb {nullptr};
 
 	/* Footer */

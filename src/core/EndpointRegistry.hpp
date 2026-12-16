@@ -136,6 +136,15 @@ public:
 	 */
 	void reorder(const std::vector<std::string> &ordered_ids);
 
+	/**
+	 * Bulk manual controls: start every enabled endpoint (marking linked
+	 * ones ForceStart so the lifecycle coordinator keeps them alive while
+	 * OBS's main stream is off) or stop every enabled endpoint (ForceStop).
+	 * Uses the same controller-level overrides as a single-card click.
+	 */
+	void start_all();
+	void stop_all();
+
 	/* ---- Observers ---- */
 
 	/**

@@ -85,6 +85,7 @@ target_sources(
     src/core/ConfigStore.cpp
     src/core/EndpointRegistry.cpp
     src/core/ObsServiceImport.cpp
+    src/core/EventLog.cpp
 
     # Pipeline layer
     src/pipeline/EncoderFactory.cpp
@@ -94,8 +95,11 @@ target_sources(
 
     # UI layer
     src/ui/MultistreamDock.cpp
-    src/ui/HealthTab.cpp
-    src/ui/ConfigTab.cpp
+    src/ui/OutputsTab.cpp
+    src/ui/LogsTab.cpp
+    src/ui/SettingsTab.cpp
+    src/ui/Theme.cpp
+    src/ui/PlatformIcon.cpp
     src/ui/EndpointDialog.cpp
 )
 
@@ -124,6 +128,7 @@ if(BUILD_TESTING)
     tests/CoreTests.cpp
     src/core/Endpoint.cpp
     src/core/SecretStore.cpp
+    src/core/EventLog.cpp
   )
   target_compile_features(StreamMulticastCoreTests PRIVATE cxx_std_17)
   target_include_directories(StreamMulticastCoreTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")

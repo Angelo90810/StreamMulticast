@@ -3,6 +3,7 @@ StreamMulticast core regression tests
 */
 
 #include "../src/core/Endpoint.hpp"
+#include "../src/core/EventLog.hpp"
 #include "../src/core/SecretStore.hpp"
 #include "../src/pipeline/LifecyclePolicy.hpp"
 
@@ -294,6 +295,59 @@ bool test_lifecycle_policy()
 	return true;
 }
 
+bool test_event_log()
+{
+	EventLog log;
+	if (!check(log.size() == 0, "fresh EventLog is not empty"))
+		return false;
+	if (!check(log.since(0).empty(), "fresh EventLog::since(0) is not empty"))
+		return false;
+
+	const uint64_t first = log.push(LogLevel::Info, "Twitch", "Start requested");
+	const uint64_t second = log.push(LogLevel::Success, "Twitch", "Live");
+	if (!check(second > first, "EventLog seq did not advance"))
+		return false;
+
+	auto all = log.since(0);
+	if (!check(all.size() == static_cast<size_t>(2),
+	           "EventLog::since(0) did not return both entries"))
+		return false;
+	if (!check(all[0].source == "Twitch" && all[0].message == "Start requested",
+	           "EventLog entry fields corrupted"))
+		return false;
+	if (!check(all[1].level == LogLevel::Success, "EventLog level corrupted"))
+		return false;
+
+	auto after_first = log.since(first);
+	if (!check(after_first.size() == static_cast<size_t>(1) &&
+	               after_first[0].seq == second,
+	           "EventLog::since(seq) returned the wrong window"))
+		return false;
+
+	const uint64_t gen = log.generation();
+	log.clear();
+	if (!check(log.size() == 0, "EventLog::clear did not empty the buffer"))
+		return false;
+	if (!check(log.generation() == gen + 1, "EventLog generation did not change"))
+		return false;
+	if (!check(log.since(0).empty(), "EventLog::since after clear is not empty"))
+		return false;
+	const uint64_t third = log.push(LogLevel::Warning, "OBS", "Main stream stopped");
+	if (!check(third > second, "EventLog seq reset after clear"))
+		return false;
+
+	/* Bounded ring: oldest entries are evicted past kMaxEntries. */
+	for (size_t i = 0; i < EventLog::kMaxEntries + 10; ++i)
+		log.push(LogLevel::Info, "Bulk", "tick");
+	if (!check(log.size() == EventLog::kMaxEntries, "EventLog exceeded its bound"))
+		return false;
+	const auto recent = log.since(0);
+	if (!check(!recent.empty() && recent.back().message == "tick",
+	           "EventLog lost the newest entry after eviction"))
+		return false;
+	return true;
+}
+
 } // namespace
 
 int main()
@@ -305,7 +359,8 @@ int main()
 		test_secret_store() &&
 		test_undecryptable_secret_preservation() &&
 		test_reconnect_schedule() &&
-		test_lifecycle_policy();
+		test_lifecycle_policy() &&
+		test_event_log();
 
 	if (ok)
 		std::cout << "All StreamMulticast core tests passed\n";

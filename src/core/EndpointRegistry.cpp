@@ -360,6 +360,45 @@ void EndpointRegistry::reorder(const std::vector<std::string> &ordered_ids)
 }
 
 /* -----------------------------------------------------------------------
+ * start_all() / stop_all() — bulk manual controls
+ * ----------------------------------------------------------------------- */
+void EndpointRegistry::start_all()
+{
+	for (const auto &ep : all()) {
+		if (!ep.enabled)
+			continue;
+		auto ctrl = controller_for(ep.id);
+		if (!ctrl || ctrl->state() == OutputState::Stopping)
+			continue;
+
+		/* Same override rules as a per-target Start click: linked targets
+		 * must not be stopped again by the 250 ms coordinator while the
+		 * OBS main stream is off. */
+		if (ep.linked_to_main)
+			ctrl->set_manual_override(ManualOverride::ForceStart);
+		ctrl->request_start_when_ready();
+	}
+}
+
+void EndpointRegistry::stop_all()
+{
+	for (const auto &ep : all()) {
+		if (!ep.enabled)
+			continue;
+		auto ctrl = controller_for(ep.id);
+		if (!ctrl)
+			continue;
+
+		/* Set the override BEFORE stop() so the coordinator never reads
+		 * the transient Idle/Stopping state as an automatic start cue. */
+		if (ep.linked_to_main)
+			ctrl->set_manual_override(ManualOverride::ForceStop);
+		ctrl->cancel_start_request();
+		ctrl->stop();
+	}
+}
+
+/* -----------------------------------------------------------------------
  * Observer management
  * ----------------------------------------------------------------------- */
 int EndpointRegistry::register_observer(RegistryObserver obs)
